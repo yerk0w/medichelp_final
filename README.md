@@ -74,7 +74,8 @@ npm install
 ```env
 MONGO_URI=mongodb://localhost:27017/medichelp
 JWT_SECRET=your_secret_key_here_123456
-GOOGLE_API_KEY=your_google_api_key_here
+OPENROUTER_API_KEY=your_openrouter_api_key_here
+OPENROUTER_MODEL=openai/gpt-5-nano
 PORT=5001
 ```
 
@@ -113,6 +114,32 @@ flutter run
 1. Подключите устройство через USB
 2. Включите режим разработчика
 3. Запустите: `flutter run`
+
+## 🐳 Запуск в Docker
+
+Проект можно поднять как API backend (Node.js + MongoDB) через Docker Compose.
+
+1. Подготовьте переменные окружения:
+
+```bash
+cp .env.example back/.env
+```
+
+2. Заполните в `back/.env` ключевые переменные:
+
+- `JWT_SECRET`
+- `OPENROUTER_API_KEY` (для AI-функций, например с моделью `openai/gpt-5-nano`)
+- SMTP-параметры (если нужен email reset)
+
+3. Соберите и запустите:
+
+```bash
+docker compose up -d --build
+```
+
+4. API будет доступен:
+
+- `http://<SERVER_IP>:5001/api/...`
 
 ## 📱 Важные замечания по подключению
 

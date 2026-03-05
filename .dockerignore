@@ -1,0 +1,11 @@
+.git
+.gitignore
+.dart_tool
+.idea
+.vscode
+build
+node_modules
+back/.env
+back/node_modules
+**/node_modules
+*.log

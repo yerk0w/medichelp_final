@@ -1,0 +1,26 @@
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    restart: unless-stopped
+    env_file:
+      - ./back/.env
+    environment:
+      PORT: 5001
+      MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017/medichelp}
+      JWT_SECRET: ${JWT_SECRET:-change_me_in_production}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-openai/gpt-5-nano}
+    depends_on:
+      - mongo
+    ports:
+      - "${BACKEND_PORT:-5001}:5001"
+
+volumes:
+  mongo_data:

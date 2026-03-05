@@ -1,9 +1,10 @@
-const { GoogleGenerativeAI } = require("@google/generative-ai");
-
-const DEFAULT_MODEL = "gemini-2.5-flash-lite";
+const DEFAULT_MODEL = process.env.OPENROUTER_MODEL || "openai/gpt-5-nano";
+const OPENROUTER_URL =
+  process.env.OPENROUTER_BASE_URL ||
+  "https://openrouter.ai/api/v1/chat/completions";
 
 const parseKeys = () => {
-  const poolRaw = process.env.GOOGLE_API_KEYS || "";
+  const poolRaw = process.env.OPENROUTER_API_KEYS || "";
   const pool = poolRaw
     .split(",")
     .map((key) => key.trim())
@@ -13,20 +14,19 @@ const parseKeys = () => {
     return pool;
   }
 
-  const single = (process.env.GOOGLE_API_KEY || "").trim();
+  const single = (process.env.OPENROUTER_API_KEY || "").trim();
   return single ? [single] : [];
 };
 
 const apiKeys = parseKeys();
-const clients = apiKeys.map((key) => new GoogleGenerativeAI(key));
 let roundRobinIndex = 0;
-const clientBlockedUntil = new Array(clients.length).fill(0);
+const clientBlockedUntil = new Array(apiKeys.length).fill(0);
 
-const hasAiClient = () => clients.length > 0;
+const hasAiClient = () => apiKeys.length > 0;
 
-const isRetryableGeminiError = (error) => {
+const isRetryableProviderError = (error) => {
   const status = Number(error?.status || 0);
-  if ([429, 500, 502, 503, 504].includes(status)) {
+  if ([408, 409, 429, 500, 502, 503, 504].includes(status)) {
     return true;
   }
 
@@ -34,33 +34,34 @@ const isRetryableGeminiError = (error) => {
   return (
     message.includes("quota") ||
     message.includes("rate limit") ||
-    message.includes("too many requests")
+    message.includes("too many requests") ||
+    message.includes("timeout")
   );
 };
 
 const nextStartIndex = () => {
-  if (!clients.length) return 0;
-  const index = roundRobinIndex % clients.length;
-  roundRobinIndex = (roundRobinIndex + 1) % clients.length;
+  if (!apiKeys.length) return 0;
+  const index = roundRobinIndex % apiKeys.length;
+  roundRobinIndex = (roundRobinIndex + 1) % apiKeys.length;
   return index;
 };
 
 const parseRetryDelayMs = (error) => {
-  const details = Array.isArray(error?.errorDetails) ? error.errorDetails : [];
-  const retryInfo = details.find(
-    (item) => item && item["@type"] === "type.googleapis.com/google.rpc.RetryInfo",
-  );
-  const raw = String(retryInfo?.retryDelay || "").trim();
-  const match = raw.match(/^(\d+)s$/);
-  if (!match) return 60_000;
-  return Number(match[1]) * 1000;
+  const headerValue = error?.retryAfter;
+  if (headerValue !== undefined && headerValue !== null) {
+    const seconds = Number(headerValue);
+    if (!Number.isNaN(seconds) && seconds > 0) {
+      return seconds * 1000;
+    }
+  }
+  return 60_000;
 };
 
 const generateTextWithFallback = async (
   prompt,
   { model = DEFAULT_MODEL } = {},
 ) => {
-  if (!clients.length) {
+  if (!apiKeys.length) {
     throw new Error("AI client is not configured");
   }
 
@@ -77,24 +78,60 @@ const generateTextWithFallback = async (
     throw error;
   }
 
-  for (let attempt = 0; attempt < clients.length; attempt += 1) {
-    const clientIndex = (startIndex + attempt) % clients.length;
+  for (let attempt = 0; attempt < apiKeys.length; attempt += 1) {
+    const clientIndex = (startIndex + attempt) % apiKeys.length;
     if (clientBlockedUntil[clientIndex] > now) {
       continue;
     }
-    const client = clients[clientIndex];
 
     try {
-      const llm = client.getGenerativeModel({ model });
-      const result = await llm.generateContent(prompt);
-      const response = await result.response;
+      const response = await fetch(OPENROUTER_URL, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKeys[clientIndex]}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0.3,
+        }),
+      });
+
+      if (!response.ok) {
+        let providerMessage = `OpenRouter HTTP ${response.status}`;
+        try {
+          const body = await response.json();
+          const messageFromBody =
+            body?.error?.message || body?.message || body?.error;
+          if (messageFromBody) {
+            providerMessage = String(messageFromBody);
+          }
+        } catch (_) {
+          // Ignore parse failures and keep generic status message.
+        }
+
+        const error = new Error(providerMessage);
+        error.status = response.status;
+        error.retryAfter = response.headers.get("retry-after");
+        throw error;
+      }
+
+      const payload = await response.json();
+      const text = payload?.choices?.[0]?.message?.content;
+      if (!text || typeof text !== "string") {
+        const error = new Error("OpenRouter returned empty response");
+        error.status = 502;
+        throw error;
+      }
+
       return {
-        text: response.text(),
+        text,
         clientIndex,
       };
     } catch (error) {
       lastError = error;
-      if (!isRetryableGeminiError(error)) {
+      if (!isRetryableProviderError(error)) {
         throw error;
       }
       const delayMs = parseRetryDelayMs(error);
@@ -102,7 +139,7 @@ const generateTextWithFallback = async (
     }
   }
 
-  if (lastError && isRetryableGeminiError(lastError)) {
+  if (lastError && isRetryableProviderError(lastError)) {
     const nextRetryCandidates = clientBlockedUntil.filter(
       (ts) => ts > Date.now(),
     );

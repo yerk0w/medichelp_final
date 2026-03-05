@@ -5,9 +5,10 @@ const User = require("../User/User");
 const HealthEntry = require("../User/HealthEntry");
 const TreatmentCourse = require("../User/TreatmentCourse");
 const Medication = require("../User/Medication");
-const { GoogleGenerativeAI } = require("@google/generative-ai");
-
-const genAI = new GoogleGenerativeAI(process.env.GOOGLE_API_KEY);
+const {
+  hasAiClient,
+  generateTextWithFallback,
+} = require("../utils/aiClient");
 
 router.get("/:courseId", auth, async (req, res) => {
   try {
@@ -112,24 +113,23 @@ ${entriesText}
 
 
     let aiSummary = {};
-    try {
-      const model = genAI.getGenerativeModel({
-        model: "gemini-2.5-flash-lite",
-      });
-      const result = await model.generateContent(prompt);
-      const response = await result.response;
-      const text = response.text();
+    if (hasAiClient()) {
+      try {
+        const aiResponse = await generateTextWithFallback(prompt);
+        const text = aiResponse.text || "";
 
-
-      const jsonMatch = text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        aiSummary = JSON.parse(jsonMatch[0]);
-      } else {
-        aiSummary = { rawText: text };
+        const jsonMatch = text.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          aiSummary = JSON.parse(jsonMatch[0]);
+        } else {
+          aiSummary = { rawText: text };
+        }
+      } catch (aiError) {
+        console.error("Ошибка ИИ:", aiError.message);
+        aiSummary = { error: "Не удалось получить анализ ИИ" };
       }
-    } catch (aiError) {
-      console.error("Ошибка ИИ:", aiError.message);
-      aiSummary = { error: "Не удалось получить анализ ИИ" };
+    } else {
+      aiSummary = { error: "ИИ не настроен: отсутствует OPENROUTER_API_KEY" };
     }
 
 

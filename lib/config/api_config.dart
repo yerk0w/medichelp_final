@@ -1,5 +1,5 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
-import 'dart:io' show Platform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 
 class ApiConfig {
   static const String _overrideBaseUrl = String.fromEnvironment(
@@ -13,10 +13,10 @@ class ApiConfig {
     }
 
     if (kIsWeb) {
-      return 'http://localhost:5001';
+      return Uri.base.origin;
     }
 
-    if (Platform.isAndroid) {
+    if (defaultTargetPlatform == TargetPlatform.android) {
       return 'http://10.0.2.2:5001';
     }
 
